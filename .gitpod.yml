@@ -1,44 +1,31 @@
-# https://www.gitpod.io/docs/config-gitpod-file
-
+# Optional legacy Gitpod workspace. Standard development uses Node 24 and npm.
 image:
   file: .gitpod.Dockerfile
 
 ports:
-  - port: 3000
+  - port: 5173
     onOpen: notify
 
 tasks:
-  - name: Restore .env file
+  - init: |
+      nvm install 24
+      npm ci
     command: |
-      if [ -f .env ]; then
-        # If this workspace already has a .env, don't override it
-        # Local changes survive a workspace being opened and closed
-        # but they will not persist between separate workspaces for the same repo
-
-        echo "Found .env in workspace"
-      else
-        # There is no .env
-        if [ ! -n "${ENV}" ]; then
-          # There is no $ENV from a previous workspace
-          # Default to the example .env
-          echo "Setting example .env"
-
-          cp .env.example .env 
+      set -e
+      nvm use 24
+      if [ ! -f .env ]; then
+        umask 077
+        if [ -n "${ENV:-}" ]; then
+          printf '%s' "$ENV" | base64 -d > .env
         else
-          # After making changes to .env, run this line to persist it to $ENV
-          #   eval $(gp env -e ENV="$(base64 .env | tr -d '\n')")
-          # 
-          # Environment variables set this way are shared between all your workspaces for this repo
-          # The lines below will read $ENV and print a .env file
-
-          echo "Restoring .env from Gitpod"
-
-          echo "${ENV}" | base64 -d | tee .env > /dev/null
+          cp .env.example .env
+          sed -i "s/^SESSION_SECRET=.*/SESSION_SECRET=\"$(openssl rand -hex 32)\"/" .env
         fi
       fi
-
-  - init: npm install
-    command: npm run setup && npm run dev
+      export PUBLIC_ORIGIN="$(gp url 5173)"
+      export __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS="$(node -p 'new URL(process.env.PUBLIC_ORIGIN).hostname')"
+      npm run setup
+      npm run dev -- --host 0.0.0.0 --port 5173 --strictPort
 
 vscode:
   extensions:

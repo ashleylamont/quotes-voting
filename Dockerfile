@@ -1,61 +1,35 @@
-# base node image
-FROM node:18-bullseye-slim as base
-
-# set for base and all layer that inherit from it
-ENV NODE_ENV production
-
-# Install openssl for Prisma
-RUN apt-get update && apt-get install -y openssl sqlite3
-
-# Install all node_modules, including dev dependencies
-FROM base as deps
-
+# Keep the existing Fly mount/port layout while upgrading to Node 24 LTS.
+FROM node:24-bookworm-slim AS base
 WORKDIR /myapp
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssl sqlite3 \
+    && rm -rf /var/lib/apt/lists/*
 
-ADD package.json bun.lockb .npmrc ./
-RUN npm install --include=dev
+FROM base AS deps
+# better-sqlite3 may need to build a native binding.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 make g++ \
+    && rm -rf /var/lib/apt/lists/*
+COPY package.json package-lock.json ./
+RUN npm ci --include=dev
 
-# Setup production node_modules
-FROM base as production-deps
-
-WORKDIR /myapp
-
-COPY --from=deps /myapp/node_modules /myapp/node_modules
-ADD package.json bun.lockb .npmrc ./
+FROM deps AS build
+COPY . .
+RUN npm run db:generate && npm run build
 RUN npm prune --omit=dev
 
-# Build the app
-FROM base as build
-
-WORKDIR /myapp
-
-COPY --from=deps /myapp/node_modules /myapp/node_modules
-
-ADD prisma .
-RUN npx prisma generate
-
-ADD . .
-RUN npm run build
-
-# Finally, build the production image with minimal footprint
-FROM base
-
-ENV DATABASE_URL=file:/data/sqlite.db
-ENV PORT="8080"
-ENV NODE_ENV="production"
-
-# add shortcut for connecting to database CLI
-RUN echo "#!/bin/sh\nset -x\nsqlite3 \$DATABASE_URL" > /usr/local/bin/database-cli && chmod +x /usr/local/bin/database-cli
-
-WORKDIR /myapp
-
-COPY --from=production-deps /myapp/node_modules /myapp/node_modules
-COPY --from=build /myapp/node_modules/.prisma /myapp/node_modules/.prisma
-
-COPY --from=build /myapp/build /myapp/build
-COPY --from=build /myapp/public /myapp/public
-COPY --from=build /myapp/package.json /myapp/package.json
-COPY --from=build /myapp/start.sh /myapp/start.sh
-COPY --from=build /myapp/prisma /myapp/prisma
-
-ENTRYPOINT [ "./start.sh" ]
+FROM base AS runtime
+ENV NODE_ENV=production \
+    DATABASE_URL=file:/data/sqlite.db \
+    PORT=8080
+COPY --from=build /myapp/node_modules ./node_modules
+COPY --from=build /myapp/build ./build
+COPY --from=build /myapp/package.json ./package.json
+COPY --from=build /myapp/prisma ./prisma
+COPY --from=build /myapp/prisma.config.ts ./prisma.config.ts
+COPY --from=build /myapp/app/database-url.server.ts ./app/database-url.server.ts
+COPY --from=build /myapp/start.sh ./start.sh
+RUN printf '#!/bin/sh\nexec sqlite3 "${DATABASE_URL#file:}"\n' > /usr/local/bin/database-cli \
+    && chmod +x /usr/local/bin/database-cli
+EXPOSE 8080
+ENTRYPOINT ["./start.sh"]

@@ -1,9 +1,14 @@
-#!/bin/sh -ex
+#!/bin/sh
+set -eu
 
-# This file is how Fly starts the server (configured in fly.toml). Before starting
-# the server though, we need to run any prisma migrations that haven't yet been
-# run, which is why this file exists in the first place.
-# Learn more: https://community.fly.io/t/sqlite-not-getting-setup-properly/4386
+: "${DATABASE_URL:?Set DATABASE_URL}"
+: "${SESSION_SECRET:?Set SESSION_SECRET}"
+: "${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN}"
+if [ "${#SESSION_SECRET}" -lt 32 ]; then
+  echo "SESSION_SECRET must contain at least 32 characters" >&2
+  exit 1
+fi
 
-npx prisma migrate deploy
-npm run start
+# Apply migrations using the installed, locked CLI; never fetch at boot.
+./node_modules/.bin/prisma migrate deploy
+exec ./node_modules/.bin/react-router-serve ./build/server/index.js
