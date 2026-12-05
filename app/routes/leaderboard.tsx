@@ -1,44 +1,36 @@
-import { json } from "@remix-run/node";
-import { useLoaderData } from "@remix-run/react";
-import { ordinal } from "openskill";
-
 import LeaderboardEntry from "~/components/leaderboard-entry";
-import { prisma } from "~/db.server";
+import { fetchQuotesIfStale } from "~/models/quote.server";
+import { ratingSnapshot } from "~/models/rating-snapshot.server";
+import type { Route } from "./+types/leaderboard";
 
 export async function loader() {
-  const quotes = await prisma.quote.findMany({
-    include: {
-      _count: {
-        select: {
-          wonMatches: true,
-          firstQuoteMatches: true,
-          secondQuoteMatches: true,
-        },
-      },
-    },
-  });
-  quotes.sort((a, b) => ordinal(b) - ordinal(a));
-  const voteCount = await prisma.match.count({
-    where: {
-      winnerMessageId: {
-        not: null,
-      },
-    },
-  });
-  return json({ quotes, voteCount });
+  fetchQuotesIfStale();
+  const quotes = await ratingSnapshot();
+  quotes.sort(
+    (a, b) =>
+      b.score - a.score ||
+      (a.messageId < b.messageId ? -1 : a.messageId > b.messageId ? 1 : 0),
+  );
+  const voteCount = quotes.reduce((sum, quote) => sum + quote.wins, 0);
+  return { quotes, voteCount };
 }
 
-export default function Leaderboard() {
-  const { quotes: _quotes, voteCount } = useLoaderData<typeof loader>();
-  const quotes = _quotes.map((quote) => ({
-    ...quote,
-    timestamp: new Date(quote.timestamp),
-  }));
+export default function Leaderboard({
+  loaderData: { quotes, voteCount },
+}: Route.ComponentProps) {
   return (
     <div className="flex flex-col gap-2">
       <h1 className="text-2xl text-white">
-        Leaderboard (based on {voteCount} votes)
+        Leaderboard (based on {voteCount} {voteCount === 1 ? "vote" : "votes"})
       </h1>
+      <p className="text-sm text-gray-300">
+        Ratings use all completed votes. A rating of zero represents a neutral
+        quote; higher ratings indicate a greater predicted chance of winning.
+        Unvoted quotes start at zero.
+      </p>
+      {quotes.length === 0 && (
+        <p className="text-gray-300">No quotes have been imported yet.</p>
+      )}
       {quotes.map((quote, index) => (
         <LeaderboardEntry
           key={quote.messageId}

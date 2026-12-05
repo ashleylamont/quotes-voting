@@ -1,49 +1,60 @@
-import { Quote } from "@prisma/client";
-import { ActionFunctionArgs, json, LoaderFunctionArgs } from "@remix-run/node";
-import { Form, useLoaderData } from "@remix-run/react";
+import {
+  Form,
+  Link,
+  useNavigation,
+  type ActionFunctionArgs,
+  type LoaderFunctionArgs,
+  type HeadersFunction,
+} from "react-router";
 
 import QuotesEmbed from "~/components/quotes-embed";
-import { getOrCreateMatch, resolveMatch, sessionStore } from "~/models/match";
+import { loadBallot, resolveMatch } from "~/models/match.server";
 
-export async function loader({ request }: LoaderFunctionArgs) {
-  const [match, session] = await getOrCreateMatch(request);
-  return json(match, {
-    headers: {
-      "Set-Cookie": await sessionStore.commitSession(session),
-    },
-  });
+export const headers: HeadersFunction = ({ parentHeaders }) => {
+  const headers = new Headers(parentHeaders);
+  headers.set("Cache-Control", "private, no-store");
+  return headers;
+};
+
+export function loader({ request }: LoaderFunctionArgs) {
+  return loadBallot(request);
 }
 
-export async function action({ request }: ActionFunctionArgs) {
-  const formData = await request.formData();
-  const winningQuote = formData.get("winningQuote");
-  if (typeof winningQuote !== "string") {
-    throw new Error("Invalid winning quote");
-  }
-  return resolveMatch(request, winningQuote);
+export function action({ request }: ActionFunctionArgs) {
+  return resolveMatch(request);
 }
 
-export default function Vote() {
-  const match = useLoaderData<typeof loader>();
-  const firstQuote: Quote = {
-    ...match.firstQuote,
-    timestamp: new Date(match.firstQuote.timestamp),
-  };
-  const secondQuote: Quote = {
-    ...match.secondQuote,
-    timestamp: new Date(match.secondQuote.timestamp),
-  };
+export default function Vote({
+  loaderData: match,
+}: import("./+types/vote").Route.ComponentProps) {
+  const navigation = useNavigation();
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-2 p-4">
+    <div className="flex flex-col items-center justify-center gap-4 p-4">
       <h1 className="text-2xl text-white">Vote for your favourite quote</h1>
-      <Form
-        className="container grid grid-cols-1 gap-6 lg:grid-cols-2"
-        action="/vote"
-        method="post"
-      >
-        <QuotesEmbed quote={firstQuote} />
-        <QuotesEmbed quote={secondQuote} />
-      </Form>
+      {match.matchId ? (
+        <Form
+          className="container grid grid-cols-1 gap-6 lg:grid-cols-2"
+          action="/vote"
+          method="post"
+        >
+          <input type="hidden" name="matchId" value={match.matchId} />
+          {match.quotes.map((quote) => (
+            <QuotesEmbed
+              key={quote.messageId}
+              quote={quote}
+              disabled={navigation.state !== "idle"}
+            />
+          ))}
+        </Form>
+      ) : (
+        <p className="text-gray-300">
+          At least two quotes are needed to vote.{" "}
+          <Link className="underline" to="/vote" reloadDocument>
+            Check again
+          </Link>
+          .
+        </p>
+      )}
     </div>
   );
 }

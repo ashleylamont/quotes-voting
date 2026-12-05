@@ -1,7 +1,7 @@
 node_modules
-
-/build
-/public/build
-.env
-
-/app/styles/tailwind.css
+build
+app/generated
+.react-router
+coverage
+package-lock.json
+prisma/migrations

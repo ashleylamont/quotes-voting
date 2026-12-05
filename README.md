@@ -1,174 +1,142 @@
-# Remix Indie Stack
+# CSSA Quotes Voting
 
-![The Remix Indie Stack](https://repository-images.githubusercontent.com/465928257/a241fa49-bd4d-485a-a2a5-5cb8e4ee0abf)
+A small anonymous pairwise voting app for CSSA Discord quotes. Vote for your favourite of two quotes, or view the leaderboard fitted from all completed votes.
 
-Learn more about [Remix Stacks](https://remix.run/stacks).
+- React Router 8, React 19 and Tailwind CSS 4
+- SQLite with Prisma 7
+- Regularized static Bradley–Terry ratings (no incremental Elo/OpenSkill updates)
+- Optional Crobot quote import with cached, bounded polling
+
+## Quick start
+
+Install Node.js **24 LTS** and npm. The repository uses npm exclusively; `package-lock.json` is the reproducible dependency lock.
 
 ```sh
-npx create-remix@latest --template remix-run/indie-stack
+npm ci
+cp .env.example .env
+openssl rand -hex 32
+# Paste the generated value into SESSION_SECRET in .env.
+npm run setup
+npm run dev
 ```
 
-## What's in the stack
+Open [http://localhost:5173](http://localhost:5173). A fresh database is empty until you import quotes. Set `QUOTE_API_URL` to Crobot's actual trusted HTTP(S) endpoint (e.g. `http://localhost:8080/quotes` if it runs on the same host), then run:
 
-- [Fly app deployment](https://fly.io) with [Docker](https://www.docker.com/)
-- Production-ready [SQLite Database](https://sqlite.org)
-- Healthcheck endpoint for [Fly backups region fallbacks](https://fly.io/docs/reference/configuration/#services-http_checks)
-- [GitHub Actions](https://github.com/features/actions) for deploy on merge to production and staging environments
-- Email/Password Authentication with [cookie-based sessions](https://remix.run/utils/sessions#md-createcookiesessionstorage)
-- Database ORM with [Prisma](https://prisma.io)
-- Styling with [Tailwind](https://tailwindcss.com/)
-- End-to-end testing with [Cypress](https://cypress.io)
-- Local third party request mocking with [MSW](https://mswjs.io)
-- Unit testing with [Vitest](https://vitest.dev) and [Testing Library](https://testing-library.com)
-- Code formatting with [Prettier](https://prettier.io)
-- Linting with [ESLint](https://eslint.org)
-- Static Types with [TypeScript](https://typescriptlang.org)
+```sh
+npm run db:seed
+```
 
-Not a fan of bits of the stack? Fork it, change it, and use `npx create-remix --template your/repo`! Make it your own.
+The importer also runs opportunistically in the background when someone opens the vote or leaderboard page. An unavailable bot never prevents voting on previously imported quotes. The app never deletes a quote or its matches merely because it is missing from an API response.
 
-## Quickstart
+### Environment variables
 
-Click this button to create a [Gitpod](https://gitpod.io) workspace with the project set up and Fly pre-installed
+| Variable         | Purpose                                                                                                                                          |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`   | Required SQLite file URL. Relative paths resolve from `prisma/`, preserving Prisma 5 installation behaviour; use an absolute path in production. |
+| `SESSION_SECRET` | Required random signing secret, at least 32 characters. Generate with `openssl rand -hex 32`. Never commit or reuse the example value.           |
+| `PUBLIC_ORIGIN`  | Browser-facing origin (scheme, host and optional port), required in production; use the actual HTTPS origin behind a proxy.                      |
+| `QUOTE_API_URL`  | Trusted JSON endpoint; unset retains the old localhost default, explicitly empty disables syncing.                                               |
+| `PORT`           | Production HTTP listen port (Docker defaults to 8080).                                                                                           |
 
-[![Gitpod Ready-to-Code](https://img.shields.io/badge/Gitpod-Ready--to--Code-blue?logo=gitpod)](https://gitpod.io/#https://github.com/remix-run/indie-stack/tree/main)
+The quote API is expected to return:
 
-## Development
+```json
+{
+  "quotes": [
+    {
+      "messageId": "1234567890",
+      "message": "A memorable quote",
+      "quotee": "Someone",
+      "timestamp": "2024-10-16T00:00:00.000Z"
+    }
+  ]
+}
+```
 
-- Initial setup:
+Anonymous quotes may omit `quotee` or set it to null. Treat this endpoint as a trusted source of quote content; only import quotes approved for public display.
 
-  ```sh
-  npm run setup
-  ```
+## Ratings
 
-- Start dev server:
+Each completed match provides a binary comparison. If quote A has strength (s_A) and B has (s_B), the model estimates:
 
-  ```sh
-  npm run dev
-  ```
+```text
+P(A beats B) = 1 / (1 + exp(s_B - s_A))
+```
 
-This starts your app in development mode, rebuilding assets on file changes.
+The leaderboard uses a maximum-a-posteriori (MAP) fit with independent standard normal priors, equivalent to L2-regularized Bradley–Terry. The prior keeps unvoted quotes neutral, prevents infinite scores for undefeated quotes, and identifies disconnected comparison groups relative to zero. The displayed rating is the fitted log-strength, not a percentage or a legacy OpenSkill score. A difference of one point corresponds to an estimated win probability of about 73%.
 
-The database seed script creates a new user with some data you can use to get started:
+Ratings and completed-vote counts are derived from the entire valid match history in one database snapshot. Vote ordering and the legacy ratings do not affect the fit. Pair selection balances predicted competitiveness with coverage of less-voted quotes.
 
-- Email: `rachel@remix.run`
-- Password: `racheliscool`
+See [the rating model and benchmark](docs/ratings.md) for details.
 
-### Relevant code:
+## Upgrade an existing installation
 
-This is a pretty simple note-taking app, but it's a good example of how you can build a full stack app with Prisma and Remix. The main functionality is creating users, logging in and out, and creating and deleting notes.
+**Back up and test the existing SQLite file before updating production.** The new rating model needs no database schema migration. It preserves existing `Quote` and `Match` rows, timestamps, IDs, and the original `mu` and `sigma` OpenSkill columns. Pending matches use their existing ID, and a completed vote updates the record only once.
 
-- creating users, and logging in and out [./app/models/user.server.ts](./app/models/user.server.ts)
-- user sessions, and verifying them [./app/session.server.ts](./app/session.server.ts)
-- creating, and deleting notes [./app/models/note.server.ts](./app/models/note.server.ts)
+1. Stop the old web app or otherwise quiesce writes. Back up SQLite using its backup command (including committed WAL data); verify that the backup opens.
+
+   ```sh
+   sqlite3 /path/to/sqlite.db ".backup '/path/to/sqlite-backup.db'"
+   sqlite3 /path/to/sqlite-backup.db "PRAGMA integrity_check;"
+   ```
+
+2. Check out this version on a test installation. Upgrade the runtime to Node 24 and run `npm ci`. Keep the **same** `DATABASE_URL`; the old `file:./data.db?connection_limit=1` works and maps to `prisma/data.db` (the new single SQLite driver does not need that query parameter).
+3. Set a strong `SESSION_SECRET`, the site's exact `PUBLIC_ORIGIN`, and the trusted `QUOTE_API_URL` if Crobot uses a different endpoint from the legacy default. Unfinished browser ballots from the old release will need to be refreshed.
+4. Run:
+
+   ```sh
+   npm run db:generate
+   npm run db:migrate
+   npm run build
+   npm start
+   ```
+
+5. Verify the quote count, completed valid match count, several known historical wins, and the leaderboard. Cast a test vote and confirm that the completed vote count increases once.
+
+The first leaderboard request fits all valid historical results from scratch. No new votes are required to initialize ratings. Old unfinished matches remain present but excluded, as do malformed records without a valid winner. One very early migration discarded `quoteAWon` before populating `winnerMessageId`; if such rows exist, their winner cannot be reconstructed from the remaining database alone. They are preserved for investigation.
+
+**Rollback:** the safest rollback is restoring the backup with the old app version, after stopping writes. Export/preserve the newer database first if votes have arrived since backup. The table schema is unchanged, but archived OpenSkill scores are frozen once the upgrade begins; they won't reflect new Bradley–Terry-era votes. To restore old ratings including newer votes, recompute OpenSkill from the saved match results (not from the new BT scores). Never reset migrations or delete the old database as part of this upgrade.
+
+The automated upgrade test applies the existing migrations to a temporary database, loads historical quotes and votes, then checks preserved values, reconstructed ratings and atomic completion of pending matches.
+
+## Development checks
+
+```sh
+npm run db:generate    # Regenerate the ignored Prisma client
+npm run typecheck      # Route type generation + TypeScript
+npm run lint
+npm test               # Unit + isolated SQLite migration/integration tests
+npm run format:check
+npm run validate       # Typecheck, lint, tests, production build and SSR smoke test
+npm audit              # Registry advisory check
+```
+
+To run the app from a production build locally, set `PUBLIC_ORIGIN` to the actual local origin and use HTTPS in production (the production ballot cookie is Secure).
+
+### Repository layout
+
+- `app/routes/`: voting, leaderboard and healthcheck routes
+- `app/models/ratings.ts`: pure static Bayesian Bradley–Terry fit
+- `app/models/rating-snapshot.server.ts`: database history aggregation and cached rating snapshot
+- `app/models/match.server.ts`: signed ballots and atomic vote recording
+- `app/models/quote-sync.ts`: rate limit-aware importer
+- `prisma/migrations/`: immutable migration history
+- `tests/`: rating, integration, and synchronization tests
+- `docs/`: model and Crobot integration notes
 
 ## Deployment
 
-This Remix Stack comes with two GitHub Actions that handle automatically deploying your app to production and staging environments.
+The Dockerfile uses the same SQLite mount path as the original app: `/data/sqlite.db`. The build installs dependencies with `npm ci`, generates the Prisma client, builds the server and removes development packages. Startup applies pending migrations with the locked local Prisma CLI before serving.
 
-Prior to your first deployment, you'll need to do a few things:
+For the existing Fly app, keep its persistent volume and set secrets/configuration **before** deploying:
 
-- [Install Fly](https://fly.io/docs/getting-started/installing-flyctl/)
-
-- Sign up and log in to Fly
-
-  ```sh
-  fly auth signup
-  ```
-
-  > **Note:** If you have more than one Fly account, ensure that you are signed into the same account in the Fly CLI as you are in the browser. In your terminal, run `fly auth whoami` and ensure the email matches the Fly account signed into the browser.
-
-- Create two apps on Fly, one for staging and one for production:
-
-  ```sh
-  fly apps create quotes-voting-9340
-  fly apps create quotes-voting-9340-staging
-  ```
-
-  > **Note:** Make sure this name matches the `app` set in your `fly.toml` file. Otherwise, you will not be able to deploy.
-
-  - Initialize Git.
-
-  ```sh
-  git init
-  ```
-
-- Create a new [GitHub Repository](https://repo.new), and then add it as the remote for your project. **Do not push your app yet!**
-
-  ```sh
-  git remote add origin <ORIGIN_URL>
-  ```
-
-- Add a `FLY_API_TOKEN` to your GitHub repo. To do this, go to your user settings on Fly and create a new [token](https://web.fly.io/user/personal_access_tokens/new), then add it to [your repo secrets](https://docs.github.com/en/actions/security-guides/encrypted-secrets) with the name `FLY_API_TOKEN`.
-
-- Add a `SESSION_SECRET` to your fly app secrets, to do this you can run the following commands:
-
-  ```sh
-  fly secrets set SESSION_SECRET=$(openssl rand -hex 32) --app quotes-voting-9340
-  fly secrets set SESSION_SECRET=$(openssl rand -hex 32) --app quotes-voting-9340-staging
-  ```
-
-  If you don't have openssl installed, you can also use [1Password](https://1password.com/password-generator) to generate a random secret, just replace `$(openssl rand -hex 32)` with the generated secret.
-
-- Create a persistent volume for the sqlite database for both your staging and production environments. Run the following:
-
-  ```sh
-  fly volumes create data --size 1 --app quotes-voting-9340
-  fly volumes create data --size 1 --app quotes-voting-9340-staging
-  ```
-
-Now that everything is set up you can commit and push your changes to your repo. Every commit to your `main` branch will trigger a deployment to your production environment, and every commit to your `dev` branch will trigger a deployment to your staging environment.
-
-### Connecting to your database
-
-The sqlite database lives at `/data/sqlite.db` in your deployed application. You can connect to the live database by running `fly ssh console -C database-cli`.
-
-### Getting Help with Deployment
-
-If you run into any issues deploying to Fly, make sure you've followed all of the steps above and if you have, then post as many details about your deployment (including your app name) to [the Fly support community](https://community.fly.io). They're normally pretty responsive over there and hopefully can help resolve any of your deployment issues and questions.
-
-## GitHub Actions
-
-We use GitHub Actions for continuous integration and deployment. Anything that gets into the `main` branch will be deployed to production after running tests/build/etc. Anything in the `dev` branch will be deployed to staging.
-
-## Testing
-
-### Cypress
-
-We use Cypress for our End-to-End tests in this project. You'll find those in the `cypress` directory. As you make changes, add to an existing file or create a new file in the `cypress/e2e` directory to test your changes.
-
-We use [`@testing-library/cypress`](https://testing-library.com/cypress) for selecting elements on the page semantically.
-
-To run these tests in development, run `npm run test:e2e:dev` which will start the dev server for the app as well as the Cypress client. Make sure the database is running in docker as described above.
-
-We have a utility for testing authenticated features without having to go through the login flow:
-
-```ts
-cy.login();
-// you are now logged in as a new user
+```sh
+fly secrets set SESSION_SECRET="$(openssl rand -hex 32)"
+fly secrets set PUBLIC_ORIGIN="https://your-actual-domain.example"
+# Set QUOTE_API_URL if Crobot is reachable from this deployment.
+fly deploy
 ```
 
-We also have a utility to auto-delete the user at the end of your test. Just make sure to add this in each test file:
+Replace the example origin with the actual site. Do not create a new database volume for an existing deployment. Use one app instance per SQLite database; configure backups, TLS, ingress request limits and monitoring. The `/healthcheck` route checks that the database is readable.
 
-```ts
-afterEach(() => {
-  cy.cleanupUser();
-});
-```
-
-That way, we can keep your local db clean and keep your tests isolated from one another.
-
-### Vitest
-
-For lower level tests of utilities and individual components, we use `vitest`. We have DOM-specific assertion helpers via [`@testing-library/jest-dom`](https://testing-library.com/jest-dom).
-
-### Type Checking
-
-This project uses TypeScript. It's recommended to get TypeScript set up for your editor to get a really great in-editor experience with type checking and auto-complete. To run type checking across the whole project, run `npm run typecheck`.
-
-### Linting
-
-This project uses ESLint for linting. That is configured in `.eslintrc.cjs`.
-
-### Formatting
-
-We use [Prettier](https://prettier.io/) for auto-formatting in this project. It's recommended to install an editor plugin (like the [VSCode Prettier plugin](https://marketplace.visualstudio.com/items?itemName=esbenp.prettier-vscode)) to get auto-formatting on save. There's also a `npm run format` script you can run to format all files in the project.
+See [security policy](SECURITY.md) and [Crobot integration](docs/crobot.md). No live service or database is modified by the development commands except the file explicitly selected by `DATABASE_URL`.

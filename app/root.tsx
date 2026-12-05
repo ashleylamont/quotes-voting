@@ -1,21 +1,30 @@
-import { cssBundleHref } from "@remix-run/css-bundle";
-import type { LinksFunction } from "@remix-run/node";
 import {
   Link,
   Links,
-  LiveReload,
   Meta,
   Outlet,
   Scripts,
   ScrollRestoration,
-} from "@remix-run/react";
+} from "react-router";
+import "./tailwind.css";
 
-import stylesheet from "~/tailwind.css";
+export function meta() {
+  return [
+    { title: "CSSA Quotes" },
+    { name: "description", content: "Vote for your favourite CSSA quotes." },
+  ];
+}
 
-export const links: LinksFunction = () => [
-  { rel: "stylesheet", href: stylesheet },
-  ...(cssBundleHref ? [{ rel: "stylesheet", href: cssBundleHref }] : []),
-];
+export function headers() {
+  return {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy":
+      "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; img-src 'self' data:",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  };
+}
 
 export default function App() {
   return (
@@ -26,8 +35,8 @@ export default function App() {
         <Meta />
         <Links />
       </head>
-      <body className="flex h-screen flex-col bg-gray-800">
-        <nav className="flex flex-row items-center justify-center gap-8 bg-gray-800 p-4 text-2xl text-white">
+      <body className="flex min-h-screen flex-col bg-gray-800">
+        <nav className="flex flex-wrap items-center justify-center gap-8 bg-gray-800 p-4 text-2xl text-white">
           <strong>CSSA Quotes</strong>
           <Link to="/leaderboard" className="hover:underline">
             Leaderboard
@@ -36,12 +45,11 @@ export default function App() {
             Vote
           </Link>
         </nav>
-        <div className="mx-10 h-full overflow-y-auto p-4">
+        <main className="mx-auto w-full max-w-7xl p-4">
           <Outlet />
-        </div>
+        </main>
         <ScrollRestoration />
         <Scripts />
-        <LiveReload />
       </body>
     </html>
   );

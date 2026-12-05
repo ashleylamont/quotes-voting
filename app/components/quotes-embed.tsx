@@ -1,23 +1,25 @@
-import { Quote } from "@prisma/client";
-import ReactMarkdown from "react-markdown";
+import type { RatedQuote } from "~/models/rating-snapshot.server";
+import { QuoteContent } from "./quote-content";
 
-export default function QuotesEmbed({ quote }: { quote: Quote }) {
+export default function QuotesEmbed({
+  quote,
+  disabled,
+}: {
+  quote: RatedQuote;
+  disabled: boolean;
+}) {
   return (
-    <button
-      className="flex flex-1 flex-col justify-between gap-4 overflow-x-auto rounded-md border-l-4 bg-gray-700 p-4 text-left shadow-lg"
-      name="winningQuote"
-      type="submit"
-      value={quote.messageId}
-    >
-      <ReactMarkdown className="text-white">{quote.message}</ReactMarkdown>
-      <div className="flex items-start">
-        <div>
-          <p className="text-sm text-gray-300">Quote of {quote.quotee}</p>
-          <p className="text-xs text-gray-500">
-            {new Date(quote.timestamp).toDateString()}
-          </p>
-        </div>
-      </div>
-    </button>
+    <article className="flex flex-1 flex-col justify-between gap-4 overflow-x-auto rounded-md border-l-4 bg-gray-700 p-4 text-left shadow-lg">
+      <QuoteContent quote={quote} />
+      <button
+        className="rounded-md bg-gray-600 px-4 py-2 text-white hover:bg-gray-500 disabled:opacity-50"
+        name="winningQuote"
+        type="submit"
+        value={quote.messageId}
+        disabled={disabled}
+      >
+        Vote for this quote
+      </button>
+    </article>
   );
 }
